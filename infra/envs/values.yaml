@@ -32,3 +32,15 @@ resources:
   limits:
     cpu: 100m
     memory: 128Mi
+
+# Prefers a Pi 4: the Pi 5 are kept for what needs them (homelab PLAN-nodos). Soft, so it falls
+# back to a Pi 5 when the Pi 4 are down instead of staying Pending.
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: hardware
+              operator: In
+              values: [pi4]
