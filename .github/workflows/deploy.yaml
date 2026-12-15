@@ -5,8 +5,9 @@ on:
     inputs:
       image_tag:
         description: >-
-          Existing tag to redeploy, for rolling back. Leave empty to build the
-          current commit and deploy it by its SHA.
+          Existing tag to redeploy as is, without building (a rollback, or a
+          change to the chart or values only). Leave empty to build the current
+          commit and deploy it by its SHA.
         required: false
         default: ""
 
@@ -16,6 +17,9 @@ permissions:
 
 jobs:
   build:
+    # An existing tag is deployed as is. Building here would push this commit's
+    # build under that tag, replacing the image it names.
+    if: inputs.image_tag == ''
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.image.outputs.tag }}
@@ -34,11 +38,7 @@ jobs:
           # latest pointed at on any pod restart — imagePullPolicy is Always — and
           # the cluster could not tell you which commit was running. The SHA is
           # immutable and ties the pod to an exact commit.
-          if [ -n "${{ inputs.image_tag }}" ]; then
-            TAG="${{ inputs.image_tag }}"
-          else
-            TAG="$GITHUB_SHA"
-          fi
+          TAG="$GITHUB_SHA"
           echo "IMAGE_TAG=$TAG" >> "$GITHUB_ENV"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
@@ -108,8 +108,11 @@ jobs:
   deploy:
     runs-on: arc-osr-bot
     needs: build
+    # Runs when build is skipped (an existing tag), not when it fails.
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     env:
       IMAGE_REPOSITORY: ${{ secrets.IMAGE_REPOSITORY }}
+      IMAGE_TAG: ${{ inputs.image_tag || needs.build.outputs.tag }}
       NAMESPACE: ${{ secrets.NAMESPACE }}
       GHCR_SECRET_NAME: ghcr-pull-secret
     steps:
@@ -143,7 +146,7 @@ jobs:
             --namespace "$NAMESPACE" \
             --values infra/envs/values.yaml \
             --set-string image.repository="$IMAGE_REPOSITORY" \
-            --set-string image.tag="${{ needs.build.outputs.tag }}" \
+            --set-string image.tag="$IMAGE_TAG" \
             --set-string image.pullPolicy=Always \
             --set-string imagePullSecrets[0].name="$GHCR_SECRET_NAME" \
             --set-string config.twitchUsername="$TWITCH_USERNAME" \
@@ -190,4 +193,4 @@ jobs:
         run: |
           chmod +x scripts/ci/verify-deployed-image.sh
           scripts/ci/verify-deployed-image.sh "$NAMESPACE" deploy/osr-bot \
-            "$IMAGE_REPOSITORY:${{ needs.build.outputs.tag }}"
+            "$IMAGE_REPOSITORY:$IMAGE_TAG"
